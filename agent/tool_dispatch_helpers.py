@@ -550,7 +550,7 @@ def _extract_file_mutation_targets(tool_name: str, args: dict[str, Any]) -> list
     if tool_name not in _FILE_MUTATING_TOOLS:
         return []
     shape = PatchShape.REPLACE if tool_name == "write_file" else patch_shape(args)
-    if shape is PatchShape.REPLACE:
+    if shape in (PatchShape.REPLACE, PatchShape.MULTI_EDIT):
         p = args.get("path")
         return [str(p)] if p else []
     if shape is None:

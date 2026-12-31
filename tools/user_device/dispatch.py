@@ -58,8 +58,15 @@ def _terminal_call(args: dict) -> tuple[str, str]:
 
 
 def _patch_call(args: dict) -> tuple[str, str]:
-    if patch_shape(args) is PatchShape.V4A:  # the shape the tool itself will apply, read the same way
+    shape = patch_shape(args)  # the shape the tool itself will apply, read the same way
+    if shape is PatchShape.V4A:
         return "Apply a patch", str(args.get("patch") or "")
+    if shape is PatchShape.MULTI_EDIT:
+        edit_list = [e for e in args.get("edits") or [] if isinstance(e, dict)]
+        detail = "\n\n".join(
+            f"--- replace ---\n{e.get('old_string') or ''}\n--- with ---\n{e.get('new_string') or ''}"
+            for e in edit_list)
+        return f"Edit {args.get('path') or ''} ({len(edit_list)} edits)", detail
     return (f"Edit {args.get('path') or ''}",
             f"--- replace ---\n{args.get('old_string') or ''}\n--- with ---\n{args.get('new_string') or ''}")
 

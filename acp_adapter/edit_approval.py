@@ -127,6 +127,27 @@ def _proposal_for_patch_replace(arguments: dict[str, Any], local: bool) -> EditP
     return EditProposal("patch", path, old_text, new_text, dict(arguments))
 
 
+def _proposal_for_patch_multi_edit(arguments: dict[str, Any], local: bool) -> EditProposal:
+    path = _required_path(arguments)
+    edits = arguments.get("edits")
+    if not isinstance(edits, list) or not edits:
+        raise ValueError("edits must be a non-empty list")
+    if not local:  # the file lives on another backend: show the requested replacements only
+        old_text = "\n\n".join(str(e.get("old_string") or "") for e in edits if isinstance(e, dict))
+        new_text = "\n\n".join(str(e.get("new_string") or "") for e in edits if isinstance(e, dict))
+        return EditProposal("patch", path, old_text, new_text, dict(arguments))
+    old_text = _read_text_if_exists(path)
+    if old_text is None:
+        raise ValueError(f"Failed to read file: {path}")
+
+    from tools.builtin.files.operations import apply_edit_sequence
+
+    new_text, _note, error = apply_edit_sequence(old_text, edits, path)
+    if error:
+        raise ValueError(error)
+    return EditProposal("patch", path, old_text, new_text, dict(arguments))
+
+
 def _extract_v4a_patch_paths(patch_body: str) -> list[str]:
     paths = [m.group(1).strip() for m in _V4A_FILE_RE.finditer(patch_body)]
     for match in _V4A_MOVE_RE.finditer(patch_body):
@@ -257,6 +278,7 @@ def _on_disk(entry: str) -> tuple:
 _PROPOSAL_BUILDERS = {
     ("write_file", None): _proposal_for_write_file, ("patch", PatchShape.REPLACE): _proposal_for_patch_replace,
     ("patch", PatchShape.V4A): _proposal_for_patch_v4a,
+    ("patch", PatchShape.MULTI_EDIT): _proposal_for_patch_multi_edit,
 }
 
 

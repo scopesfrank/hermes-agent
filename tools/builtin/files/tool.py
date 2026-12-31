@@ -978,16 +978,43 @@ def _write_file_preview(path: str, content: str, task_id: str):
     return build
 
 
+def _apply_preview_edits(current: str, edits: list, target: str) -> str | None:
+    """``current`` with ``edits`` applied in order, or None when one is malformed or misses."""
+    from tools.builtin.files.operations import _edit_problem
+
+    edited = current
+    for edit in edits:
+        if _edit_problem(edit):
+            return None
+        edited, match_count, _, error = fuzzy_find_and_replace(
+            edited, edit["old_string"], edit["new_string"], bool(edit.get("replace_all", False)),
+            path=target, keep_line_endings=True)
+        if error or match_count == 0:
+            return None
+    return edited
+
+
 def _patch_preview(path: str | None, old_string: str | None, new_string: str | None, patch: str | None,
-                   paths: list[str], task_id: str, replace_all: bool = False):
-    """Approval-prompt preview for a protected ``patch`` (#101655): the V4A patch as sent, or the
-    find/replace as the edit engine's own matcher will apply it to the file."""
+                   paths: list[str], task_id: str, replace_all: bool = False, edits: list | None = None):
+    """Approval-prompt preview for a protected ``patch`` (#101655): the V4A patch as sent, the
+    find/replace as the edit engine's own matcher will apply it to the file, or the multi-edit
+    batch as the file would read after every edit in it."""
     def build() -> tuple[str, dict | None]:
         if patch is not None:
             targets = ", ".join(dict.fromkeys(_resolve_or_none(p, task_id) or p for p in paths))
             return _write_guards._protected_instruction_preview(
                 "patch", targets, patch, body=patch, patch=True, payload_label="full patch")
         target = _resolve_or_none(path or "", task_id) or path or ""
+        if edits:
+            payload = json.dumps(edits, ensure_ascii=False)
+            old = new = None
+            current = _current_text(target, task_id)
+            edited = _apply_preview_edits(current, edits, target) if current else None
+            if edited is not None:
+                old, new = current, edited
+            return _write_guards._protected_instruction_preview(
+                "patch (multi-edit)", target, payload, old=old, new=new, payload_label="edits",
+                context=_preview_context(target))
         old, new = old_string or "", new_string or ""
         current = _current_text(target, task_id)
         if current:
@@ -1247,15 +1274,15 @@ def _collect_v4a_header_paths(patch: str) -> tuple[list[str], list[str], list[st
 def patch_tool(mode: str | None = None, path: str | None = None, old_string: str | None = None,
                new_string: str | None = None, replace_all: bool = False, patch: str | None = None,
                task_id: str = "default", cross_profile: bool = False,
-               session_id: str | None = None) -> str:
-    """Patch files with a find-and-replace or a V4A patch, told apart by the arguments
-    (``patch_shape``).
+               session_id: str | None = None, edits: list | None = None) -> str:
+    """Patch files with a find-and-replace, a multi-edit batch of find-and-replace edits to one
+    file, or a V4A patch, told apart by the arguments (``patch_shape``).
 
     ``mode`` and ``cross_profile`` are unadvertised: ``mode`` only breaks a tie when a call
-    carries both shapes, and ``cross_profile`` has ``write_file``'s semantics (mirror-guard
-    bypass only).
+    carries more than one shape, and ``cross_profile`` has ``write_file``'s semantics
+    (mirror-guard bypass only).
     """
-    shape = patch_shape({"mode": mode, "path": path, "old_string": old_string, "patch": patch})
+    shape = patch_shape({"mode": mode, "path": path, "old_string": old_string, "patch": patch, "edits": edits})
     if shape is None:
         return tool_error(PATCH_SHAPE_ERROR)
     _paths_to_check = [path] if path else []
@@ -1273,7 +1300,7 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
     if precheck := _write_precheck_refusal(
             _paths_to_check, _content_write_paths, task_id, cross_profile,
             _patch_preview(path, old_string, new_string, patch if shape is PatchShape.V4A else None,
-                           _paths_to_check, task_id, replace_all)):
+                           _paths_to_check, task_id, replace_all, edits)):
         return tool_error(precheck["message"], **policy_stop_fields(precheck))
     try:
         # Lock paths in sorted, deduplicated order so concurrent callers with
@@ -1294,7 +1321,12 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
             )
             _known = file_state.get_ledger().known_sha256(task_id, _current_versions)
 
-            if shape is PatchShape.REPLACE:
+            if shape is PatchShape.MULTI_EDIT:
+                if not path:
+                    return tool_error("path required")
+                _replace_target = _path_to_resolved.get(path) or path
+                result = file_ops.patch_multi_replace(_replace_target, edits)
+            elif shape is PatchShape.REPLACE:
                 if not path:
                     return tool_error("path required")
                 if old_string is None or new_string is None:
@@ -1333,7 +1365,7 @@ def patch_tool(mode: str | None = None, path: str | None = None, old_string: str
         # patch_replace already attached a richer "Did you mean?" snippet.
         if result_dict.get("error") and "Could not find" in str(result_dict["error"]):
             failure_count = 0
-            if shape is PatchShape.REPLACE and path:
+            if shape in (PatchShape.REPLACE, PatchShape.MULTI_EDIT) and path:
                 failure_count = _record_patch_failure(task_id, _path_to_resolved.get(path) or path)
             if failure_count >= 3:
                 result_dict["_hint"] = (
@@ -1562,6 +1594,8 @@ PATCH_SCHEMA: dict[str, Any] = {
         "Uses fuzzy matching (9 strategies) so minor whitespace/indentation differences won't break it. "
         "Returns a unified diff. Auto-runs syntax checks after editing. "
         "Finds a unique string and replaces it."
+        " Or send `edits` to apply several find-and-replace edits to one file in one call: "
+        "applied in order, each matched against the content the previous edit left, all-or-nothing."
     ),
     "parameters": {
         "type": "object",
@@ -1583,13 +1617,26 @@ PATCH_SCHEMA: dict[str, Any] = {
                 "description": "Replace all occurrences instead of requiring a unique match",
                 "default": False,
             },
+            "edits": {
+                "type": "array",
+                "description": "Several find-and-replace edits to this one file, applied in order: each edit matches the content the previous edit left. All-or-nothing: a failing edit leaves the file unchanged and names its position. Use instead of old_string, new_string and replace_all.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "old_string": {"type": "string"},
+                        "new_string": {"type": "string"},
+                        "replace_all": {"type": "boolean", "default": False},
+                    },
+                    "required": ["old_string", "new_string"],
+                },
+            },
             # NOTE: handler still accepts `cross_profile` — see write_file's
             # NOTE (mirror-guard bypass only; unadvertised by design).
             # NOTE: handler still accepts `patch` (V4A) from ANY model — the
             # schema just doesn't advertise it off-family. A legacy `mode`
             # is accepted and only breaks a tie (patch_parser.patch_shape).
         },
-        "required": ["path", "old_string", "new_string"],
+        "required": ["path"],
     },
 }
 
@@ -1711,6 +1758,7 @@ def _handle_patch(args, **kw):
         replace_all=args.get("replace_all", False), patch=args.get("patch"), task_id=tid,
         cross_profile=bool(args.get("cross_profile", False)),
         session_id=kw.get("session_id"),
+        edits=args.get("edits"),
     ))
 
 

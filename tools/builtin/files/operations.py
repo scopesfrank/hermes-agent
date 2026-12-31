@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import secrets
 import time
 from abc import ABC, abstractmethod
-from typing import Optional, Dict
+from typing import Any, Optional, Dict
 from pathlib import Path
 
 from pm import paths as pm_paths, user_facing
@@ -136,6 +136,10 @@ class FileOperations(ABC):
         """Apply a V4A format patch."""
 
     @abstractmethod
+    def patch_multi_replace(self, path: str, edits: list) -> PatchResult:
+        """Apply several find-and-replace edits to one file, in order, all-or-nothing."""
+
+    @abstractmethod
     def entry_write_denied(self, path: str, verb: str) -> Optional[str]:
         """Why deleting or moving the directory entry ``path`` is refused, or None."""
 
@@ -153,6 +157,55 @@ class FileOperations(ABC):
                output_mode: str = "content", context: int = 0,
                order: str = "discovery") -> SearchResult:
         """Search for content or files."""
+
+
+def _edit_problem(edit: Any) -> Optional[str]:
+    """Why one entry of a multi-edit list is malformed, or None."""
+    if not isinstance(edit, dict):
+        return f"each edit must be an object with old_string and new_string, got {type(edit).__name__}."
+    if not isinstance(edit.get("old_string"), str) or not isinstance(edit.get("new_string"), str):
+        return "old_string and new_string are required and must be strings."
+    if "replace_all" in edit and not isinstance(edit.get("replace_all"), bool):
+        return "replace_all must be true or false."
+    return None
+
+
+def apply_edit_sequence(content: str, edits: Any, path: str) -> tuple[str, Optional[str], Optional[str]]:
+    """Apply find-and-replace ``edits`` to ``content`` in memory, in order.
+
+    Each edit matches the content the previous one left. The first failing edit stops the
+    batch; its error names its 1-based position ("edit 2 of 3: ...") and nothing is written
+    here, so the caller's file stays untouched. Returns ``(new_content, note, error)``.
+    Unlike ``patch_replace``, an edit whose replacement is already present is a failure like
+    any other: inside a batch a re-sent edit cannot be told from one still pending, and a
+    false success is worse than a re-read.
+    """
+    from tools.builtin.files.fuzzy import boundary_note, format_no_match_hint, fuzzy_find_and_replace
+
+    if not isinstance(edits, list) or not edits:
+        return content, None, "edits must be a non-empty list of {old_string, new_string, replace_all?} objects."
+    total = len(edits)
+    correction_notes: list[str] = []
+    strategies: list[Optional[str]] = []
+    current = content
+    for index, edit in enumerate(edits, 1):
+        problem = _edit_problem(edit)
+        if problem:
+            return content, None, f"edit {index} of {total} is invalid, file not changed: {problem}"
+        current, match_count, strategy, error = fuzzy_find_and_replace(
+            current, edit["old_string"], edit["new_string"], bool(edit.get("replace_all", False)),
+            path=path, correction_notes=correction_notes, keep_line_endings=True)
+        if error or match_count == 0:
+            err_msg = f"edit {index} of {total} failed, file not changed: " + (
+                error or f"Could not find match for old_string in {path}")
+            try:
+                err_msg += format_no_match_hint(error, match_count, edit["old_string"], current, path)
+            except Exception:
+                pass
+            return content, None, err_msg
+        strategies.append(strategy)
+    note = "\n".join(n for n in (*correction_notes, boundary_note(strategies)) if n) or None
+    return current, note, None
 
 
 # --- Shell-based implementation ----------------------------------------------
@@ -1968,6 +2021,42 @@ class ShellFileOperations(FileOperations):
             note="\n".join(n for n in (*correction_notes, boundary_note([strategy])) if n) or None,
             # From the internal write_file call, whose baseline was the pre-patch content.
             lsp_diagnostics=write_result.lsp_diagnostics,
+            _writes=[(path, hashlib.sha256(data).hexdigest(), write_result._content_sha256)])
+
+    def patch_multi_replace(self, path: str, edits: list) -> PatchResult:
+        """Apply several find-and-replace edits to one file, in order, all-or-nothing.
+
+        Sequentially: each edit matches what the previous one left, so edit N may target text
+        edit N-1 produced. All-or-nothing: the whole batch is applied in memory first and only
+        a batch whose every edit matched is written, so a failing edit leaves the file
+        byte-identical and its error names the edit's 1-based position. One write, one diff,
+        one lint pass for the batch. No already-applied no-op: an edit whose replacement is
+        already present fails like any other (see ``apply_edit_sequence``)."""
+        path = self._expand_path(path)
+        denied = get_write_denied_error(path)
+        if denied:
+            return PatchResult(error=denied)
+        data, failed = self._read_exact_bytes(path)
+        if data is None:
+            # Any other failed read may carry the file's encoded bytes in stdout, so only this reason is shown.
+            shown = failed.stdout if failed is not None and failed.stdout == self._not_regular_error(path).error else path
+            return PatchResult(error=(failed.cwd_error if failed is not None else None) or f"Failed to read file: {shown}")
+        utf16 = self._decode_utf16(data)  # mark already removed: a leading U+FEFF left is data
+        raw_content = utf16[0] if utf16 else data.decode("utf-8", "surrogateescape")
+        content = raw_content if utf16 else _strip_bom(raw_content)[0]
+
+        new_content, note, error = apply_edit_sequence(content, edits, path)
+        if error:
+            return PatchResult(error=error)
+        write_result = self.write_file(path, new_content, pre_content=raw_content)
+        if write_result.error:
+            return PatchResult(error=f"Failed to write changes: {write_result.error}")
+        verify_error = self._verify_patch_persisted(path, new_content)
+        if verify_error is not None:
+            return verify_error
+        return PatchResult(
+            success=True, diff=self._unified_diff(content, new_content, path), files_modified=[path],
+            lint=write_result.lint, note=note, lsp_diagnostics=write_result.lsp_diagnostics,
             _writes=[(path, hashlib.sha256(data).hexdigest(), write_result._content_sha256)])
 
     def patch_v4a(self, patch_content: str) -> PatchResult:
