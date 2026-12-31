@@ -198,6 +198,80 @@ def test_complete_happy_path(worker_env):
         conn.close()
 
 
+def test_complete_schema_requires_summary(worker_env):
+    """t_3bfb2118: a provider that honors only the JSON-Schema ``required`` list
+    (observed: z-ai/glm-5.3-flash via OpenRouter/Doubleword) sent kanban_complete
+    as ``{"board": "default"}`` / ``{"artifacts": [...], "board": "default"}``
+    eight times in a row — KANBAN_COMPLETE_SCHEMA declared ``required: []`` and
+    carried the "summary or result" rule only in prose, while
+    kanban_request_review (``required: ["summary"]``) always arrived with a
+    summary. ``summary`` must therefore be structurally required, the
+    summary-less payload must still be refused with an error naming the field,
+    and the required summary must land on the completed run."""
+    from hermes_cli import kanban_db as kb
+    from hermes_cli import kanban_db_connect as kbc
+    from tools import kanban_tools as kt
+    from tools import kanban_tools_schemas as kts
+
+    params = kts.KANBAN_COMPLETE_SCHEMA["parameters"]
+    # t_f5107a37 makes task_id structurally required as well; the summary guard is
+    # still asserted here (exact order: task_id first, then the content fields).
+    assert params["required"] == ["task_id", "summary"]
+    assert "summary" in params["properties"]
+    assert "required" in params["properties"]["summary"]["description"].lower()
+
+    # The exact payload from the failed worker run: refused, card stays open.
+    out = json.loads(kt._handle_complete({
+        "artifacts": ["C:/Users/User/Hermes/dispatches/berichte/example.md"],
+        "board": "default",
+    }))
+    assert "summary" in out.get("error", ""), out
+
+    ok = json.loads(kt._handle_complete({"summary": "schema fix verified", "board": "default"}))
+    assert ok.get("ok") is True, ok
+    with kbc.connect() as conn:
+        assert kb.get_task(conn, worker_env).status == "done"
+        assert kb.latest_run(conn, worker_env).summary == "schema fix verified"
+
+
+def test_lifecycle_schemas_require_task_id():
+    """t_f5107a37: the same provider that dropped an optional ``summary`` also drops an
+    optional ``task_id`` (observed: t_a7fc4a36, run 290). The handler then falls back to
+    ``HERMES_KANBAN_TASK`` — the worker's OWN card — so a cross-card lifecycle call closes
+    the wrong task. ``task_id`` must therefore be structurally required on every lifecycle
+    schema, and its description must tell the model to pass it. Non-terminal tools
+    (``kanban_show``, ``kanban_heartbeat``) keep the env default: a dropped task_id there
+    only ever targets the caller's own card."""
+    from tools import kanban_tools_schemas as kts
+
+    lifecycle = (
+        kts.KANBAN_COMPLETE_SCHEMA,
+        kts.KANBAN_BLOCK_SCHEMA,
+        kts.KANBAN_REQUEST_REVIEW_SCHEMA,
+        kts.KANBAN_REQUEST_CHANGES_SCHEMA,
+    )
+    for schema in lifecycle:
+        params = schema["parameters"]
+        assert "task_id" in params["required"], schema["name"]
+        assert params["required"][0] == "task_id", schema["name"]
+        assert "task_id" in params["properties"], schema["name"]
+        assert "required" in params["properties"]["task_id"]["description"].lower(), schema["name"]
+
+    for schema in (kts.KANBAN_SHOW_SCHEMA, kts.KANBAN_HEARTBEAT_SCHEMA):
+        assert "task_id" not in schema["parameters"]["required"], schema["name"]
+
+
+def test_lifecycle_handler_still_defaults_when_task_id_omitted(worker_env):
+    """t_f5107a37: requiring ``task_id`` in the schema must not remove the handler-side
+    fallback — non-model callers (CLI, tests, chat profiles inside a worker turn) still
+    rely on ``HERMES_KANBAN_TASK`` when they send no task_id."""
+    from tools import kanban_tools as kt
+
+    out = json.loads(kt._handle_complete({"summary": "fallback still works"}))
+    assert out.get("ok") is True, out
+    assert out["task_id"] == worker_env
+
+
 def test_complete_retry_with_empty_created_cards_succeeds(worker_env):
     """After a phantom rejection, retrying kanban_complete with
     created_cards=[] (the documented escape hatch) must complete the
