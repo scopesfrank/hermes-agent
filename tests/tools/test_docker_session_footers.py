@@ -30,7 +30,7 @@ def docker_scope(tmp_path, monkeypatch):
     monkeypatch.setenv("TERMINAL_ENV", "local")
     token = set_terminal_scope({"TERMINAL_ENV": "docker", "TERMINAL_CONTAINER_PERSISTENT": "false"})
     try:
-        monkeypatch.setattr(terminal_tool, "_container_aliases", {"child": "parent"})
+        monkeypatch.setattr("tools.terminal_task_keys._container_aliases", {"child": "parent"})
         with bind_terminal_task("child"):
             yield
     finally:
@@ -119,7 +119,7 @@ def test_session_copy_requires_planned_docker(monkeypatch, docker_scope, mode):
         env.env_type = None
     else:
         override = {"child": {"env_type": "ssh", "ssh_host": "example.invalid"}}
-        monkeypatch.setattr(terminal_tool, "_task_env_overrides", override)
+        monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", override)
         assert "docker" not in terminal_tool._planned_backends("child")
     assert spill_session_text("sample") is None and not copies
 
@@ -177,7 +177,7 @@ def test_turn_budget_without_routed_container(monkeypatch, tmp_path, docker_scop
 @pytest.mark.parametrize("mode", ["owned", "different", "persistent"])
 @pytest.mark.parametrize("task", ["batch", "child"])
 def test_batch_image_result_copy(monkeypatch, docker_scope, mode, task):
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
     terminal_tool.register_container_alias("child", "batch")
     terminal_tool.register_task_env_overrides("batch", {"docker_image": "ubuntu:24.04"})
     copies = {}

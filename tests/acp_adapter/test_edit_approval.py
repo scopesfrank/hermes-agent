@@ -560,11 +560,12 @@ class TestProposalFollowsTheCallsBackend:
 
     @pytest.fixture
     def host_file(self, tmp_path, monkeypatch):
-        from tools import terminal_tool
+        from tools import terminal_task_keys, terminal_tool
 
-        for name in ("_active_environments", "_last_activity", "_creation_locks", "_task_env_overrides",
-                     "_session_cwd", "_container_aliases"):
+        for name in ("_active_environments", "_last_activity", "_creation_locks"):
             monkeypatch.setattr(terminal_tool, name, {})
+        for name in ("_task_env_overrides", "_session_cwd", "_container_aliases"):
+            monkeypatch.setattr(terminal_task_keys, name, {})
         target = tmp_path / "notes.txt"
         target.write_text("host copy\n", encoding="utf-8")
         return target

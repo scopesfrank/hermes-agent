@@ -204,9 +204,9 @@ def machine_terminal(monkeypatch, tmp_path):
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     store.save_connection({"kind": "ssh", "label": "Devbox", "host": "devbox.lan", "agentExec": True})
-    monkeypatch.setattr(terminal, "_session_cwd", {})
-    monkeypatch.setattr(terminal, "_container_aliases", {})
-    monkeypatch.setattr(terminal, "_task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._container_aliases", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
     terminal.register_container_alias("child", "chat")
     terminal.register_container_alias("sibling", "chat")
     terminal.register_container_alias("nested", "child")
@@ -303,9 +303,9 @@ def test_machine_file_shell_follows_caller_cwd_until_host_changes(monkeypatch, t
     from tools.user_device.binding import current_process_owner
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-    monkeypatch.setattr(terminal, "_session_cwd", {})
-    monkeypatch.setattr(terminal, "_container_aliases", {})
-    monkeypatch.setattr(terminal, "_task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._container_aliases", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
     monkeypatch.setattr("tools.user_device.dispatch.cleanup_vm", lambda task: None)
     terminal.register_container_alias("child", "chat")
     machine = {"kind": "ssh", "id": "devbox", "label": "Devbox", "host": "old.lan", "agentExec": True}

@@ -1609,12 +1609,14 @@ def unbind_turn_workspace(task_id):
     image override registered by someone else under the same id stays."""
     if not task_id:
         return
-    from tools.terminal_tool import _qualify_task_key, _task_env_overrides, clear_session_cwd, get_session_cwd
+    from tools.terminal_tool import (
+        _qualify_task_key, clear_session_cwd, get_session_cwd, pop_task_env_overrides, task_env_overrides,
+    )
     key = _qualify_task_key(task_id)
-    current = _task_env_overrides.get(key) or {}
+    current = task_env_overrides(key) or {}
     if 'workspace_key' not in current:
         return
-    _task_env_overrides.pop(key, None)
+    pop_task_env_overrides(key)
     if get_session_cwd(task_id) == current.get('cwd'):
         clear_session_cwd(task_id)
 

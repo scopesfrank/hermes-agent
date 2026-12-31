@@ -27,7 +27,7 @@ HOST_HOME = "/opt/data/home"
 def test_ssh_paths_resolve_on_the_remote_and_stay_guarded(monkeypatch):
     for module in (paths, write_guards):
         monkeypatch.setattr(module, "_terminal_env_type_for_task", lambda task_id="default": "ssh")
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     monkeypatch.setattr(terminal_tool, "_active_environments", {})
     monkeypatch.setattr(paths, "_ssh_home_failed_at", {})
 

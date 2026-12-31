@@ -25,7 +25,7 @@ def _own_terminal_environments(monkeypatch):
 
     environments = {}
     monkeypatch.setattr(terminal_tool, "_active_environments", environments)
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     monkeypatch.setattr(file_tools, "_file_ops_cache", {})
     yield
     for task_id in list(environments):

@@ -16,8 +16,8 @@ def test_secondary_profile_session_cwd_is_found_inside_its_scope(monkeypatch, tm
     from agent import secret_scope
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
 
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     monkeypatch.setattr(server, "_effective_terminal_backend", lambda: "local")
     home = tmp_path / "profiles" / "research"
     home.mkdir(parents=True)

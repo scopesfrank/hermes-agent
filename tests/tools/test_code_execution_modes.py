@@ -142,8 +142,8 @@ def test_project_without_active_venv_falls_back(child_env):
 
 def test_project_stale_cwd_falls_through_then_uses_process_cwd(child_env, monkeypatch):
     from tools import terminal_tool
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     terminal_tool.register_task_env_overrides("stale", {"cwd": str(child_env)})
     terminal_tool.record_session_cwd("stale", str(child_env / "deleted"))
     monkeypatch.setenv("TERMINAL_CWD", str(child_env / "missing"))

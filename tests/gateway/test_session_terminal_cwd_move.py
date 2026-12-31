@@ -13,7 +13,7 @@ async def test_a_workspace_move_after_a_cd_runs_the_next_command_in_the_new_fold
     from tools import terminal_tool
     built = []
     monkeypatch.setattr(terminal_tool, '_active_environments', {})
-    monkeypatch.setattr(terminal_tool, '_session_cwd', {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     monkeypatch.setattr(terminal_tool, '_pre_exec_block', lambda *a, **k: None)
     monkeypatch.setattr(terminal_tool, '_create_configured_env',
                         lambda config, env_type, **k: built.append(_Backend(env_type, k['cwd'])) or built[-1])

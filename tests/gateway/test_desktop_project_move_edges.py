@@ -18,8 +18,8 @@ async def _chat(tmp_path, monkeypatch, source='gui'):
     from tools import project_tools, terminal_tool
     built = []
     monkeypatch.setattr(terminal_tool, '_active_environments', {})
-    monkeypatch.setattr(terminal_tool, '_session_cwd', {})
-    monkeypatch.setattr(terminal_tool, '_container_aliases', {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._container_aliases", {})
     monkeypatch.setattr(terminal_tool, '_pre_exec_block', lambda *a, **k: None)
     monkeypatch.setattr(terminal_tool, '_create_configured_env',
                         lambda config, env_type, **k: built.append(_Backend(env_type, k['cwd'])) or built[-1])

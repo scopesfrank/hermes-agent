@@ -29,7 +29,7 @@ def test_foreground_command_uses_registered_task_cwd_for_existing_environment(mo
     task_id = "acp-session-1"
     monkeypatch.setattr(terminal_tool, "_active_environments", {task_id: FakeEnv()})
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {task_id: {"cwd": "/workspace/acp"}})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {task_id: {"cwd": "/workspace/acp"}})
     monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: _minimal_terminal_config())
     monkeypatch.setattr(
         terminal_tool,
@@ -57,7 +57,7 @@ def test_explicit_workdir_still_wins_over_registered_task_cwd(monkeypatch):
     task_id = "acp-session-1"
     monkeypatch.setattr(terminal_tool, "_active_environments", {task_id: FakeEnv()})
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {task_id: {"cwd": "/workspace/acp"}})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {task_id: {"cwd": "/workspace/acp"}})
     monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: _minimal_terminal_config())
     monkeypatch.setattr(
         terminal_tool,
@@ -99,7 +99,7 @@ def test_explicit_workdir_does_not_persist_into_session_cwd(monkeypatch):
     task_id = "acp-session-2"
     monkeypatch.setattr(terminal_tool, "_active_environments", {task_id: FakeEnv()})
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {task_id: {"cwd": "/workspace/acp"}})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {task_id: {"cwd": "/workspace/acp"}})
     monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: _minimal_terminal_config())
     monkeypatch.setattr(
         terminal_tool,
@@ -140,8 +140,8 @@ def test_background_command_prefers_recorded_session_cwd_over_init_time_cwd(monk
     task_id = "session-live-cwd-bg"
     monkeypatch.setattr(terminal_tool, "_active_environments", {task_id: FakeEnv()})
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {task_id: {"cwd": "/workspace/init"}})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {task_id: {"cwd": "/workspace/init"}})
     monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: _minimal_terminal_config(cwd="/workspace/init"))
     monkeypatch.setattr(terminal_tool, "_start_cleanup_thread", lambda: None)
     monkeypatch.setattr(terminal_tool, "_resolve_container_task_id", lambda value: value or "default")
@@ -210,7 +210,7 @@ def test_host_local_background_command_bypasses_configured_backend(tmp_path, mon
         {f"host-local-{task_id}": FakeEnv()},
     )
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
     monkeypatch.setattr(terminal_tool, "_start_cleanup_thread", lambda: None)
     monkeypatch.setattr(terminal_tool, "_resolve_container_task_id", lambda value: value)
     monkeypatch.setattr(terminal_tool, "_docker_has_host_access", lambda config: False)
@@ -272,8 +272,8 @@ def test_concurrent_commands_record_their_own_observed_cwd(monkeypatch, tmp_path
     shared = SharedEnv()
     monkeypatch.setattr(terminal_tool, "_active_environments", {"default": shared})
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     monkeypatch.setattr(terminal_tool, "_resolve_container_task_id", lambda _value: "default")
     monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: _minimal_terminal_config())
     monkeypatch.setattr(

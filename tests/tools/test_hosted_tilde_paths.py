@@ -177,8 +177,8 @@ def _tilde_cwd(monkeypatch, anchor: str) -> None:
     """A ``~`` working directory from *anchor*; a task override goes through the real registration, which
     also records it as the session's cwd."""
     from tools import terminal_tool
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     if anchor == "terminal_cwd":
         monkeypatch.setenv("TERMINAL_CWD", "~")
     elif anchor == "padded_session_cwd":
@@ -245,7 +245,7 @@ def test_local_recorded_tilde_cwd_still_anchors_at_the_profile_home(monkeypatch,
     monkeypatch.setenv("TERMINAL_ENV", "local")
     monkeypatch.delenv("TERMINAL_CWD", raising=False)
     monkeypatch.setattr("hermes_constants.get_subprocess_home", lambda: host_home)
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     terminal_tool.record_session_cwd("t", "~")
     assert file_tools_paths._authoritative_workspace_root("t") == "~"
     assert file_tools_paths._resolve_path_for_task("notes.txt", "t") == Path(host_home).resolve() / "notes.txt"
@@ -276,7 +276,7 @@ def test_hosted_tilde_starts_the_sandbox_under_the_callers_task(provider, monkey
     original = c.RecordingSandboxProvider.create_environment
     monkeypatch.setattr(c.RecordingSandboxProvider, "create_environment",
                         lambda self, **kw: created.append(kw) or original(self, **kw))
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
     with c._bind(A):
         terminal_tool.register_task_env_overrides("sess-1", {"recording_sandbox_image": "custom-image:v2",
                                                              "cwd": "/custom/work"})

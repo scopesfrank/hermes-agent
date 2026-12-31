@@ -13,7 +13,8 @@ package is what the tools and the agent need, with no gateway import.
 * ``schema``: the per-agent ``device`` property on copies of the cached tool definitions.
 * ``routes``: the :class:`DeviceRoute` protocol, its grants and the device-environment registry.
 * ``binding``: the turn-key → route registry and the device task key a ``device="user"`` call runs
-  under (not re-exported: it imports the terminal tool, whose ``device`` backend imports ``routes``).
+  under (not re-exported: its ``terminal_backends.environment`` import pulls the terminal
+  backends, which import ``routes`` through this facade).
 * ``dispatch``: the dispatch seam: strip ``device``, authorize, run the tool against the device
   environment, release the grant. Not re-exported: it imports the terminal tool, whose ``device``
   backend imports ``routes`` through this facade (``tools.calls`` imports it directly).

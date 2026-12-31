@@ -432,9 +432,9 @@ def _get_or_create_env(task_id: str):
                                               task_env_type)
     from tools.terminal_tool import (
         _active_environments, _env_lock, _get_env_config, _last_activity, _lookup_active_env,
-        _start_cleanup_thread, _creation_locks, _creation_locks_lock, _task_env_overrides,
+        _start_cleanup_thread, _creation_locks, _creation_locks_lock,
         _resolve_container_task_id, _resolve_task_host_cwd, _is_container_backend, _select_image,
-        _task_backends, resolve_task_overrides,
+        _task_backends, resolve_task_overrides, task_env_overrides,
     )
     effective_task_id = _resolve_container_task_id(task_id)
     # The backend the terminal and file tools plan for this task: a cached env on another one is
@@ -455,7 +455,7 @@ def _get_or_create_env(task_id: str):
         env = _cached()
         if env is not None:
             return env, env_type
-        overrides = _task_env_overrides.get(effective_task_id, {})
+        overrides = task_env_overrides(effective_task_id) or {}
         container_config = None
         if _is_container_backend(env_type):
             # Shared shaper: execute_code's own key subset dropped docker_extra_args / docker_forward_env /

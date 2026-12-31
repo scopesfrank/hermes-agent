@@ -5,8 +5,8 @@ call made under that key, or by a delegated child aliased to it, finds the route
 (:func:`route_for_task`) and runs under :func:`device_env_key`, whose environment the ``device``
 backend builds from the route registered for it (:func:`register_env_route`).
 
-Keys are profile-qualified like the terminal's own (``tools.terminal_tool._qualify_task_key``): one
-process serves many profiles, and two profiles' identical task ids never share a route.
+Keys are profile-qualified like the terminal's own (``tools.terminal_task_keys._qualify_task_key``):
+one process serves many profiles, and two profiles' identical task ids never share a route.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import threading
 from typing import Callable, Iterator, Optional
 
 from terminal_backends.environment import shell_state_scope
-from tools.terminal_tool import (
+from tools.terminal_task_keys import (
     _qualify_task_key, _resolve_container_alias, _shell_state_chain, get_session_cwd,
     record_session_cwd,
 )

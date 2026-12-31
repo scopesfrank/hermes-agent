@@ -11,7 +11,9 @@ recreation but do NOT guarantee the same live sandbox or long-running
 processes survive cleanup, idle reaping, or Hermes exit.
 
 Companion modules (re-exported here, so ``tools.terminal_tool.<name>`` stays the
-import/patch target): ``terminal_tool_config`` (TERMINAL_* reads, ``_quiet``),
+import/patch target): ``terminal_task_keys`` (per-task overrides, session cwd records,
+container aliases and the key rules; users patch its dicts there),
+``terminal_tool_config`` (TERMINAL_* reads, ``_quiet``),
 ``terminal_tool_backends`` (env builders + requirement checkers),
 ``terminal_tool_lifecycle`` (reaper/teardown/ensure_task_env),
 ``terminal_tool_sudo`` (sudo password + shell rewrites), ``terminal_tool_guards``
@@ -44,6 +46,12 @@ from agent.delegation_context import is_delegated_child_context
 from tools.context import acting_for_tid, hard_stop_pending
 from tools.registry import tool_error
 from tools.user_device.routes import machine_shell_chain
+from tools.terminal_task_keys import (
+    _container_alias_lock, _container_aliases, _qualify_task_key, _resolve_container_alias,
+    _routed_home_task_key, _session_cwd, _session_cwd_lock, _shell_state_chain, _task_env_overrides,
+    clear_session_cwd, drop_container_alias, get_session_cwd, pop_task_env_overrides,
+    record_session_cwd, register_container_alias, store_task_env_overrides, task_env_overrides,
+)
 from terminal_backends.lifecycle import (
     _call_in_flight, _cleanup_inactive_envs, _create_configured_env,
     _evict_environment_for_task, _retired_envs, cleanup_all_environments, drain_teardown_workers, ensure_task_env,
@@ -257,28 +265,6 @@ def _maybe_reap_docker_orphans(container_config: dict[str, Any]) -> None:
             )
 
 
-# Per-task environment overrides (never exposed to the model). RL/benchmark
-# envs and ACP register a custom image / cwd for a task_id BEFORE the agent
-# loop; sandbox creation consults this first, then the TERMINAL_* env vars.
-_task_env_overrides: dict[str, dict[str, Any]] = {}
-
-# Per-session cwd records: the durable source of truth for "which directory
-# is THIS session in". Keyed by the raw session/task key, NOT the collapsed
-# container id — the env is shared across sessions, so cwd state stored on
-# it is a global mutable timeshared between sessions (the wrong-worktree bug
-# class). Written after every completed command and on cwd-override
-# registration; readers resolve against it before any env-side cwd.
-_session_cwd: dict[str, str] = {}
-_session_cwd_lock = threading.Lock()
-
-# Subagent → parent container aliasing. delegate_task children have their own
-# task_id but must share the PARENT's container; under per-session isolation
-# the collapse-to-"default" shortcut no longer provides that, so the spawn
-# site registers an explicit alias.
-_container_aliases: dict[str, str] = {}
-_container_alias_lock = threading.Lock()
-
-
 def session_cwd_key(task_id: Optional[str]) -> str:
     """The key the CALLING session's cwd record lives under, for a tool call carrying *task_id*.
 
@@ -312,32 +298,6 @@ def tool_session_cwd(task_id: Optional[str]) -> Optional[str]:
     left it. Every tool that resolves a directory for the calling session reads it here, so a
     script and a relative file path follow the terminal."""
     return get_session_cwd(session_cwd_key(task_id))
-
-
-def record_session_cwd(session_key: Optional[str], cwd: Optional[str]) -> None:
-    """Record *cwd* as *session_key*'s working directory (after a completed
-    command, or on workspace-override registration). None/empty keys collapse
-    to ``"default"``; non-string / empty cwds are ignored. Keys are routed-profile
-    qualified (:func:`_qualify_task_key`); the read/clear side qualifies identically."""
-    if not isinstance(cwd, str) or not cwd.strip():
-        return
-    key = _qualify_task_key(str(session_key or "default"))
-    with _session_cwd_lock:
-        if _session_cwd.get(key) != cwd:
-            _session_cwd[key] = cwd
-
-
-def get_session_cwd(session_key: Optional[str]) -> Optional[str]:
-    """Recorded cwd for *session_key*, or None. No fallback chain on purpose:
-    callers decide what an absent record means. None/empty keys read ``"default"``."""
-    with _session_cwd_lock:
-        return _session_cwd.get(_qualify_task_key(str(session_key or "default")))
-
-
-def clear_session_cwd(session_key: str) -> None:
-    """Drop a session's cwd record (session teardown)."""
-    with _session_cwd_lock:
-        _session_cwd.pop(_qualify_task_key(session_key), None)
 
 
 def _sanitize_cwd_for_live_env(env: Any, new_cwd: str) -> Optional[str]:
@@ -400,7 +360,7 @@ def register_task_env_overrides(task_id: str, overrides: dict[str, Any]):
     Keyed like ``_session_cwd`` — routed-profile qualified (:func:`_qualify_task_key`) — so two
     profiles registering the same task id never read each other's image/cwd (#123989).
     """
-    _task_env_overrides[_qualify_task_key(task_id)] = overrides
+    store_task_env_overrides(_qualify_task_key(task_id), overrides)
 
     new_cwd = overrides.get("cwd")
     if isinstance(new_cwd, str) and new_cwd.strip():
@@ -422,47 +382,11 @@ def register_task_env_overrides(task_id: str, overrides: dict[str, Any]):
 
 def clear_task_env_overrides(task_id: str):
     """Drop a task's overrides, cwd record and container alias (rollout cleanup)."""
-    overrides = _task_env_overrides.pop(_qualify_task_key(task_id), {})
+    overrides = pop_task_env_overrides(_qualify_task_key(task_id), {})
     for key in overrides.get("ssh_child_cwds", ()):
         clear_session_cwd(key)
     clear_session_cwd(task_id)
-    with _container_alias_lock:
-        _container_aliases.pop(task_id, None)
-
-
-def register_container_alias(child_task_id: str, parent_task_id: Optional[str]) -> None:
-    """Make *child_task_id* resolve to *parent_task_id*'s container (called at
-    delegate_task spawn). A missing parent id aliases to ``"default"``."""
-    if not child_task_id:
-        return
-    with _container_alias_lock:
-        _container_aliases[child_task_id] = str(parent_task_id or "default")
-
-
-def _resolve_container_alias(task_id: str) -> str:
-    """Follow the child→parent alias chain (cycle-safe) for *task_id*."""
-    seen = set()
-    key = task_id
-    with _container_alias_lock:
-        while key in _container_aliases and key not in seen:
-            seen.add(key)
-            key = _container_aliases[key]
-    return key
-
-
-def _shell_state_chain(task_id: Optional[str]) -> tuple[str, ...]:
-    """*task_id* plus its aliased ancestors, root excluded: a delegated child reads and
-    writes its own shell snapshot, seeded from the nearest ancestor's (the root's is the
-    environment's own). Empty for a task with no alias (#84536)."""
-    if bound := machine_shell_chain(task_id):
-        return bound
-    chain: list[str] = []
-    key = task_id
-    with _container_alias_lock:
-        while key and key in _container_aliases and key not in chain:
-            chain.append(key)
-            key = _container_aliases[key]
-    return tuple(chain)
+    drop_container_alias(task_id)
 
 
 def _is_isolation_override_key(key: str) -> bool:
@@ -474,7 +398,7 @@ def _has_isolation_overrides(task_id: Optional[str]) -> bool:
     """True when *task_id* registered image/env_type overrides — the single
     "isolated RL/benchmark rollout" predicate shared by key resolution and
     container creation so the two can't drift."""
-    overrides = _task_env_overrides.get(_qualify_task_key(task_id)) if task_id else None
+    overrides = task_env_overrides(_qualify_task_key(task_id)) if task_id else None
     return bool(overrides and any(_is_isolation_override_key(str(key)) for key in overrides))
 
 
@@ -534,30 +458,6 @@ def _docker_session_isolation_enabled() -> bool:
     return _session_scope().docker_session_isolated
 
 
-def _routed_home_task_key(profile_scoped: bool) -> Optional[str]:
-    """Key for a session-less task serving a routed (non-launch) profile home, else None.
-
-    A multiplexed host runs every profile's cron jobs without a session key; collapsing them all onto
-    ``"default"`` made profile B's cron tool calls reuse the environment the launch profile's job
-    created (its ``.env`` residue, its bridged ``TERMINAL_*``, its shell), so B ran with A's settings.
-    Persistent Docker keys the profile name exactly like B's session-bound work, so B keeps ONE
-    container instead of a second one per home path.
-    """
-    from hermes_constants import get_hermes_home_override, profile_name_for_home
-    from terminal_backends.local import _is_routed_home
-
-    override = get_hermes_home_override()
-    if not override or not _is_routed_home(override):
-        return None
-    profile = profile_name_for_home(override) if profile_scoped else None
-    if profile:
-        return profile_container_key(profile)
-    try:
-        return f"home:{os.path.realpath(override)}"
-    except OSError:
-        return f"home:{override}"
-
-
 def _sessionless_container_key(profile_scoped: bool) -> str:
     """Container key when no session is bound (CLI, cron, kanban dispatcher workers).
 
@@ -573,22 +473,6 @@ def _sessionless_container_key(profile_scoped: bool) -> str:
     if routed:
         return routed
     return profile_container_key(home_profile_name()) if profile_scoped else "default"
-
-
-def _qualify_task_key(key: str) -> str:
-    """Prefix a session-derived key with the routed profile/home, or return it unchanged.
-
-    A multiplexed host serves every profile in one process, and session ids are not
-    profile-unique (a header-less API client's ``api-<digest>`` fingerprint, a DM chat id
-    shared by two bots), so raw session keys in ``_active_environments`` / ``_session_cwd``
-    would hand profile B the sandbox and cwd profile A created (#123989). Persistent Docker
-    already keys the profile (branches 3/4); this covers the per-session keys. A hosted scope
-    qualifies with its sandbox key, so two agents' identical task ids never share a record. CLI and
-    single-profile gateways (no routed home) keep the historical raw key.
-    """
-    from terminal_backends.hosted_scope import current_sandbox_key
-    scope = current_sandbox_key() or _routed_home_task_key(profile_scoped=True)
-    return f"{scope}:{key}" if scope else key
 
 
 def _resolve_container_task_id(task_id: Optional[str]) -> str:
@@ -684,7 +568,7 @@ def _workspace_container_key(base: str, task_id: Optional[str]) -> str:
     if not _tenv_bool("TERMINAL_DOCKER_MOUNT_CWD_TO_WORKSPACE", "false"):
         return base
     for key in dict.fromkeys((task_id, _resolve_container_alias(task_id))):
-        overrides = _task_env_overrides.get(_qualify_task_key(key))
+        overrides = task_env_overrides(_qualify_task_key(key))
         if not overrides or overrides.get("cwd_source") != "session":
             continue
         digest = overrides.get("workspace_key")
@@ -711,10 +595,10 @@ def resolve_task_overrides(task_id: Optional[str]) -> dict[str, Any]:
     if hosted_scope() is not None:
         # The collapsed id is the agent's bare sandbox key, which only an unscoped registration
         # could have written: a hosted agent reads only overrides registered under its own scope.
-        return _task_env_overrides.get(_qualify_task_key(raw)) or {}
+        return task_env_overrides(_qualify_task_key(raw)) or {}
     return (
-        _task_env_overrides.get(_qualify_task_key(raw))
-        or _task_env_overrides.get(_resolve_container_task_id(raw))
+        task_env_overrides(_qualify_task_key(raw))
+        or task_env_overrides(_resolve_container_task_id(raw))
         or {}
     )
 

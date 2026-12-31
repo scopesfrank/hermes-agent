@@ -97,8 +97,8 @@ def test_local_relative_path_still_anchors_on_the_process_cwd(monkeypatch, host_
     monkeypatch.setattr(terminal_tool, "_active_environments", {})
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
     monkeypatch.setattr(file_tools, "_file_ops_cache", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
-    monkeypatch.setattr(terminal_tool, "_session_cwd", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     written = c.call_tool("write_file", {"path": "rel.txt", "content": "x\n"}, task_id="t")
     expected = os.path.join(os.path.realpath(host_cwd), "rel.txt")
     assert written.get("resolved_path") == expected, written

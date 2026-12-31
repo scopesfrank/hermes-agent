@@ -50,7 +50,7 @@ def workspace_runtime(monkeypatch, tmp_path):
     monkeypatch.chdir(other)
     monkeypatch.setenv("TERMINAL_CWD", str(other))
     monkeypatch.setattr(server, "_sessions", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
     monkeypatch.setattr(server, "_load_cfg", dict)
     monkeypatch.setattr(server, "_emit", lambda *a, **k: None)
     monkeypatch.setattr(server, "_session_info", lambda agent, session: {"cwd": session["cwd"]})
@@ -156,7 +156,7 @@ def test_explicit_workspace_moves_reach_new_codex_threads(workspace_runtime, act
         assert runtime.starts[-1] == str(runtime.new)
     finally:
         server._clear_session_context(tokens)
-    assert terminal_tool._task_env_overrides[agent.session_id]["cwd"] == str(runtime.new)
+    assert terminal_tool.resolve_task_overrides(agent.session_id)["cwd"] == str(runtime.new)
     assert neighbor.session_cwd == str(runtime.other)
     assert runtime_cwd.resolve_agent_cwd() == runtime.other
     assert provider._session_key == memory_key

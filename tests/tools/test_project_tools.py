@@ -126,7 +126,7 @@ def gui_sessions(monkeypatch):
     from tui_gateway import server
 
     monkeypatch.setattr(server, "_sessions", {})
-    monkeypatch.setattr(terminal_tool, "_task_env_overrides", {})
+    monkeypatch.setattr("tools.terminal_task_keys._task_env_overrides", {})
     monkeypatch.setattr(server, "_emit", lambda *a, **k: None)
     monkeypatch.setattr(server, "_persist_session_cwd_and_schedule_git_meta", lambda *a, **k: None)
     project_tools.set_project_workspace_callback(server._apply_project_workspace)

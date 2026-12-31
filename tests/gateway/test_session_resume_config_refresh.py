@@ -531,7 +531,7 @@ async def test_the_next_command_after_a_terminal_refresh_runs_on_the_new_backend
     from tools import terminal_tool
     built = []
     monkeypatch.setattr(terminal_tool, '_active_environments', {})
-    monkeypatch.setattr(terminal_tool, '_session_cwd', {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     monkeypatch.setattr(terminal_tool, '_pre_exec_block', lambda *a, **k: None)
     monkeypatch.setattr(terminal_tool, '_create_configured_env',
                         lambda config, env_type, **k: built.append(_Backend(env_type, k['cwd'])) or built[-1])
@@ -573,7 +573,7 @@ async def test_the_next_command_after_a_workspace_move_runs_in_the_new_folder(tm
             torn_on.append(threading.get_ident())
     built, torn_on = [], []
     monkeypatch.setattr(terminal_tool, '_active_environments', {})
-    monkeypatch.setattr(terminal_tool, '_session_cwd', {})
+    monkeypatch.setattr("tools.terminal_task_keys._session_cwd", {})
     monkeypatch.setattr(terminal_tool, '_pre_exec_block', lambda *a, **k: None)
     monkeypatch.setattr(terminal_tool, '_create_configured_env',
                         lambda config, env_type, **k: built.append(_Torn(env_type, k['cwd'])) or built[-1])

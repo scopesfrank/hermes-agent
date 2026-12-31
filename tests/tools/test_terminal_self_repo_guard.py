@@ -51,7 +51,7 @@ def _run(command, config, monkeypatch, repo_root, session_cwds=None,
         )
         stack.enter_context(patch("tools.terminal_tool._last_activity", {"default": 0}))
         stack.enter_context(
-            patch("tools.terminal_tool._session_cwd", session_cwds or {})
+            patch("tools.terminal_task_keys._session_cwd", session_cwds or {})
         )
         stack.enter_context(
             patch(
